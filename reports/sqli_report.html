@@ -1,0 +1,1197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SQL Injection Vulnerability Report</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0a0e1a;
+            --bg-secondary: #111827;
+            --bg-card: #1a1f35;
+            --bg-card-hover: #222842;
+            --border: #2a3050;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #6366f1;
+            --accent-glow: rgba(99, 102, 241, 0.3);
+            --critical: #ef4444;
+            --critical-bg: rgba(239, 68, 68, 0.1);
+            --critical-border: rgba(239, 68, 68, 0.3);
+            --high: #f59e0b;
+            --high-bg: rgba(245, 158, 11, 0.1);
+            --high-border: rgba(245, 158, 11, 0.3);
+            --medium: #f97316;
+            --medium-bg: rgba(249, 115, 22, 0.1);
+            --medium-border: rgba(249, 115, 22, 0.3);
+            --low: #06b6d4;
+            --low-bg: rgba(6, 182, 212, 0.1);
+            --low-border: rgba(6, 182, 212, 0.3);
+            --success: #10b981;
+            --gradient-1: linear-gradient(135deg, #6366f1, #8b5cf6);
+            --gradient-2: linear-gradient(135deg, #ef4444, #f97316);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        /* Header */
+        .report-header {
+            text-align: center;
+            padding: 3rem 2rem;
+            background: linear-gradient(180deg, rgba(99, 102, 241, 0.08), transparent);
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 2rem;
+        }
+
+        .report-header h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            background: var(--gradient-1);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 0.5rem;
+            letter-spacing: -0.02em;
+        }
+
+        .report-header .subtitle {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+            font-weight: 400;
+        }
+
+        .report-header .scan-info {
+            display: flex;
+            justify-content: center;
+            gap: 2rem;
+            margin-top: 1.5rem;
+            flex-wrap: wrap;
+        }
+
+        .report-header .scan-info span {
+            color: var(--text-muted);
+            font-size: 0.875rem;
+        }
+
+        .report-header .scan-info code {
+            color: var(--accent);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.875rem;
+        }
+
+        /* Stats Grid */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        .stat-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.5rem;
+            text-align: center;
+            transition: all 0.3s ease;
+        }
+
+        .stat-card:hover {
+            transform: translateY(-2px);
+            border-color: var(--accent);
+            box-shadow: 0 8px 30px var(--accent-glow);
+        }
+
+        .stat-card .stat-value {
+            font-size: 2.5rem;
+            font-weight: 800;
+            line-height: 1;
+            margin-bottom: 0.25rem;
+        }
+
+        .stat-card .stat-label {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-weight: 600;
+        }
+
+        .stat-card.critical .stat-value { color: var(--critical); }
+        .stat-card.high .stat-value { color: var(--high); }
+        .stat-card.medium .stat-value { color: var(--medium); }
+        .stat-card.low .stat-value { color: var(--low); }
+        .stat-card.total .stat-value {
+            background: var(--gradient-2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        /* Risk Score */
+        .risk-section {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            text-align: center;
+        }
+
+        .risk-score {
+            font-size: 4rem;
+            font-weight: 800;
+            margin: 1rem 0;
+        }
+
+        .risk-score.critical { color: var(--critical); }
+        .risk-score.high { color: var(--high); }
+        .risk-score.medium { color: var(--medium); }
+        .risk-score.low { color: var(--success); }
+
+        .risk-bar {
+            height: 8px;
+            background: var(--bg-secondary);
+            border-radius: 4px;
+            overflow: hidden;
+            margin: 1rem auto;
+            max-width: 400px;
+        }
+
+        .risk-bar-fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 1s ease;
+        }
+
+        /* Inventory */
+        .inventory-section {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.25rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .section-title-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1rem;
+        }
+
+        .section-title-row h2 {
+            font-size: 1.1rem;
+        }
+
+        .section-title-row span {
+            color: var(--text-muted);
+            font-size: 0.85rem;
+        }
+
+        .table-wrap {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+        }
+
+        th, td {
+            padding: 0.65rem 0.75rem;
+            border-bottom: 1px solid var(--border);
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-size: 0.72rem;
+        }
+
+        td {
+            color: var(--text-secondary);
+        }
+
+        /* Findings */
+        .findings-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .findings-header h2 {
+            font-size: 1.5rem;
+            font-weight: 700;
+        }
+
+        .finding-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            margin-bottom: 1rem;
+            overflow: hidden;
+            transition: all 0.3s ease;
+        }
+
+        .finding-card:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .finding-card.critical { border-left: 4px solid var(--critical); }
+        .finding-card.high { border-left: 4px solid var(--high); }
+        .finding-card.medium { border-left: 4px solid var(--medium); }
+        .finding-card.low { border-left: 4px solid var(--low); }
+
+        .finding-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1.25rem 1.5rem;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .finding-title {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .finding-number {
+            color: var(--text-muted);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.875rem;
+        }
+
+        .finding-title h3 {
+            font-size: 1.05rem;
+            font-weight: 600;
+        }
+
+        .finding-badges {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        .severity-badge {
+            padding: 0.25rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .severity-badge.critical { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical-border); }
+        .severity-badge.high { background: var(--high-bg); color: var(--high); border: 1px solid var(--high-border); }
+        .severity-badge.medium { background: var(--medium-bg); color: var(--medium); border: 1px solid var(--medium-border); }
+        .severity-badge.low { background: var(--low-bg); color: var(--low); border: 1px solid var(--low-border); }
+
+        .cvss-badge {
+            padding: 0.25rem 0.6rem;
+            border-radius: 6px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg-secondary);
+            color: var(--text-secondary);
+            border: 1px solid var(--border);
+        }
+
+        .finding-body {
+            padding: 0 1.5rem 1.5rem;
+            border-top: 1px solid var(--border);
+        }
+
+        .finding-meta {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            padding: 1rem 0;
+        }
+
+        .meta-item {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+
+        .meta-label {
+            color: var(--text-muted);
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            font-weight: 600;
+        }
+
+        .meta-item code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.875rem;
+            color: var(--accent);
+        }
+
+        .finding-section {
+            margin-top: 1rem;
+        }
+
+        .finding-section h4 {
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
+            font-weight: 600;
+        }
+
+        .finding-section p {
+            color: var(--text-secondary);
+            font-size: 0.925rem;
+        }
+
+        .payload-block, .evidence-block {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem;
+            overflow-x: auto;
+            font-size: 0.85rem;
+            line-height: 1.5;
+        }
+
+        .payload-block code, .evidence-block code {
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--text-primary);
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .payload-block { border-left: 3px solid var(--critical); }
+        .evidence-block { border-left: 3px solid var(--accent); }
+
+        .remediation {
+            background: rgba(16, 185, 129, 0.05);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            border-radius: 8px;
+            padding: 1rem;
+        }
+
+        .remediation h4 { color: var(--success); }
+        .remediation p { color: var(--text-secondary); }
+
+        /* Footer */
+        .report-footer {
+            text-align: center;
+            padding: 2rem;
+            margin-top: 3rem;
+            border-top: 1px solid var(--border);
+            color: var(--text-muted);
+            font-size: 0.875rem;
+        }
+
+        @media (max-width: 768px) {
+            .container { padding: 1rem; }
+            .report-header h1 { font-size: 1.75rem; }
+            .stats-grid { grid-template-columns: repeat(2, 1fr); }
+            .finding-header { flex-direction: column; gap: 0.75rem; }
+        }
+    </style>
+</head>
+<body>
+    <div class="report-header">
+        <h1>SQL Injection Vulnerability Report</h1>
+        <p class="subtitle">Automated Assessment by SQLi Detection Agent v1.0</p>
+        <div class="scan-info">
+            <span>Target: <code>http://localhost:3000</code></span>
+            <span>Discovery: <code>dynamic</code></span>
+            <span>Date: <code>2026-06-19 18:22</code></span>
+            <span>Endpoints: <code>59</code></span>
+            <span>Payloads: <code>152</code></span>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- Risk Score -->
+        <div class="risk-section">
+            <h2>Overall Risk Score</h2>
+            <div class="risk-score critical">100/100</div>
+            <div class="risk-bar">
+                <div class="risk-bar-fill" style="width: 100%; background: linear-gradient(90deg, #ef4444, #f97316);"></div>
+            </div>
+            <p style="color: var(--text-muted); margin-top: 0.5rem;">
+                CRITICAL RISK - Immediate remediation required. Multiple severe injection vulnerabilities detected.
+            </p>
+        </div>
+
+        <!-- Stats -->
+        <div class="stats-grid">
+            <div class="stat-card total">
+                <div class="stat-value">6</div>
+                <div class="stat-label">Total Findings</div>
+            </div>
+            <div class="stat-card critical">
+                <div class="stat-value">2</div>
+                <div class="stat-label">Critical</div>
+            </div>
+            <div class="stat-card high">
+                <div class="stat-value">4</div>
+                <div class="stat-label">High</div>
+            </div>
+            <div class="stat-card medium">
+                <div class="stat-value">0</div>
+                <div class="stat-label">Medium</div>
+            </div>
+        </div>
+
+        
+        <div class="inventory-section">
+            <div class="section-title-row">
+                <h2>Endpoint Inventory</h2>
+                <span>59 discovered</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Method</th><th>Endpoint</th><th>Source</th><th>Inputs</th></tr>
+                    </thead>
+                    <tbody>
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Feedbacks</code></td>
+                    <td>javascript:/chunk-KD3CNUZG.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/web3</code></td>
+                    <td>javascript:/chunk-Y3BEW76R.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Challenges/?key=nftMintChallenge</code></td>
+                    <td>javascript:/chunk-Y3BEW76R.js</td>
+                    <td>key</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Challenges</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/repeat-notification</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/continue-code</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/continue-code-findIt</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/continue-code-fixIt</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>PUT</code></td>
+                    <td><code>/rest/continue-code/apply/</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td>email, name</td>
+                </tr>
+            
+                <tr>
+                    <td><code>PUT</code></td>
+                    <td><code>/rest/continue-code-findIt/apply/</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td>email, name</td>
+                </tr>
+            
+                <tr>
+                    <td><code>PUT</code></td>
+                    <td><code>/rest/continue-code-fixIt/apply/</code></td>
+                    <td>javascript:/chunk-R7LX7FKI.js</td>
+                    <td>email, name</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Users</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/user/authentication-details/</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/user/login</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td>password, username</td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/user/login</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td>email, password</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/user/change-password?current=test</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td>current</td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/user/reset-password</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td>current, email, new, repeat</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/user/whoami</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/saveLoginIp</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/deluxe-membership</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/deluxe-membership</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Addresss</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Recycles</code></td>
+                    <td>javascript:/chunk-7U6P4YGV.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/admin</code></td>
+                    <td>javascript:/chunk-B3RFAYKZ.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api</code></td>
+                    <td>javascript:/scripts.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/country-mapping</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/languages</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/BasketItems</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/basket/test</code></td>
+                    <td>javascript:/main.js</td>
+                    <td>value</td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/basket/test/checkout</code></td>
+                    <td>javascript:/main.js</td>
+                    <td>value</td>
+                </tr>
+            
+                <tr>
+                    <td><code>PUT</code></td>
+                    <td><code>/rest/basket/test/coupon/test</code></td>
+                    <td>javascript:/main.js</td>
+                    <td>email, name, value</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Products</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/products/search?q=test</code></td>
+                    <td>javascript:/main.js</td>
+                    <td>q</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/track-order</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/captcha</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/SecurityAnswers</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/SecurityQuestions</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/user/security-question?email=scanner%40example.invalid</code></td>
+                    <td>javascript:/main.js</td>
+                    <td>email</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Quantitys</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/products</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Complaints</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/2fa/verify</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/2fa/status</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/2fa/setup</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>POST</code></td>
+                    <td><code>/rest/2fa/disable</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/image-captcha/</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/user</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/wallet/balance</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Deliverys</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Cards</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/order-history</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/memories</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Hints</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/chat</code></td>
+                    <td>javascript:/main.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api/Challenges/</code></td>
+                    <td>javascript:/hacking-instructor-TNP7OAEF.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/rest/admin/application-configuration</code></td>
+                    <td>javascript:/hacking-instructor-TNP7OAEF.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/api?module=test</code></td>
+                    <td>javascript:/chunk-BDIM6GZO.js</td>
+                    <td>module</td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/v3/</code></td>
+                    <td>javascript:/chunk-BDIM6GZO.js</td>
+                    <td></td>
+                </tr>
+            
+                <tr>
+                    <td><code>GET</code></td>
+                    <td><code>/v1/lb/test</code></td>
+                    <td>javascript:/chunk-BDIM6GZO.js</td>
+                    <td>value</td>
+                </tr>
+            </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="inventory-section">
+            <div class="section-title-row">
+                <h2>Probe Coverage</h2>
+                <span>611 tested vectors</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Detector</th><th>Method</th><th>Endpoint</th><th>Reason</th></tr>
+                    </thead>
+                    <tbody><tr><td colspan="4">No probes were skipped.</td></tr></tbody>
+                </table>
+            </div>
+        </div>
+        
+
+        <!-- Findings -->
+        <div class="findings-header">
+            <h2>Detailed Findings</h2>
+        </div>
+
+        
+            <div class="finding-card critical" id="finding-1">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#1</span>
+                        <h3>Auth Bypass</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge critical">CRITICAL</span>
+                        <span class="cvss-badge">CVSS: 9.8</span>
+                        <span class="cvss-badge">Confidence: confirmed</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/user/login [json:email]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>POST</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>SQL injection bypasses credential validation and creates an authenticated session.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>&#x27; OR 1=1--</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>Invalid baseline returned HTTP 401; injection returned HTTP 200 with an authentication success indicator. Sensitive tokens were redacted.</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="finding-card critical" id="finding-2">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#2</span>
+                        <h3>Union Based</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge critical">CRITICAL</span>
+                        <span class="cvss-badge">CVSS: 9.1</span>
+                        <span class="cvss-badge">Confidence: confirmed</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/products/search [query:q]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>GET</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>The input permits attacker-controlled UNION SELECT rows in the response.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>&#x27;)) UNION SELECT &#x27;sqli_probe_marker_7f3a&#x27;,2,3,4,5,6,7,8,9--</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>UNION probe returned the unique marker using 9 columns.</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="finding-card high" id="finding-3">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#3</span>
+                        <h3>Error Based</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge high">HIGH</span>
+                        <span class="cvss-badge">CVSS: 7.5</span>
+                        <span class="cvss-badge">Confidence: confirmed</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/user/login [json:email]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>POST</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>The input reaches a database query and exposes database error details.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>&#x27;</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>Payload introduced database error pattern &#x27;unrecognized token&#x27; with HTTP 500. Response excerpt: {&quot;error&quot;: {&quot;message&quot;: &quot;SQLITE_ERROR: unrecognized token: [REDACTED]&quot;471d1b838997f129728d398ab787d216\&quot;&quot;, &quot;name&quot;: &quot;SequelizeDatabaseError&quot;, &quot;original&quot;: {&quot;code&quot;: &quot;SQLITE_ERROR&quot;, &quot;errno&quot;: 1, &quot;sql&quot;: &quot;SELECT * FROM Users WHERE email = &#x27;&#x27;&#x27; AND password = [REDACTED]&#x27; AND deletedAt IS NULL&quot;}, &quot;parameters&quot;: {}, &quot;parent&quot;: {&quot;code&quot;: &quot;SQLITE_ERROR&quot;, &quot;errno&quot;: 1, &quot;sql&quot;: &quot;SELECT * FROM Users WHERE email = &#x27;&#x27;&#x27; AND password = [REDACTED] [truncated 631 chars]</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="finding-card high" id="finding-4">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#4</span>
+                        <h3>Boolean Blind</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge high">HIGH</span>
+                        <span class="cvss-badge">CVSS: 7.5</span>
+                        <span class="cvss-badge">Confidence: high</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/user/login [json:email]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>POST</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>Injected SQL truth conditions produce repeatable response differences.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>TRUE: missing_63cecf08ec@example.invalid&#x27; OR &#x27;1&#x27;=&#x27;1&#x27;-- | FALSE: missing_63cecf08ec@example.invalid&#x27; AND &#x27;1&#x27;=&#x27;2&#x27;--</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>Stable TRUE/FALSE response difference via string OR; similarity=0.24, statuses=200/401, lengths=799/26.</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="finding-card high" id="finding-5">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#5</span>
+                        <h3>Error Based</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge high">HIGH</span>
+                        <span class="cvss-badge">CVSS: 7.5</span>
+                        <span class="cvss-badge">Confidence: confirmed</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/products/search [query:q]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>GET</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>The input reaches a database query and exposes database error details.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>&#x27;)</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>Payload introduced database error pattern &#x27;sqlite_error&#x27; with HTTP 500. Response excerpt: {&quot;error&quot;: {&quot;code&quot;: &quot;SQLITE_ERROR&quot;, &quot;errno&quot;: 1, &quot;message&quot;: &quot;SQLITE_ERROR: near \&quot;)\&quot;: syntax error&quot;, &quot;sql&quot;: &quot;SELECT * FROM Products WHERE ((name LIKE &#x27;%&#x27;)%&#x27; OR description LIKE &#x27;%&#x27;)%&#x27;) AND deletedAt IS NULL) ORDER BY name&quot;, &quot;stack&quot;: &quot;Error: SQLITE_ERROR: near \&quot;)\&quot;: syntax error&quot;}}</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="finding-card high" id="finding-6">
+                <div class="finding-header">
+                    <div class="finding-title">
+                        <span class="finding-number">#6</span>
+                        <h3>Boolean Blind</h3>
+                    </div>
+                    <div class="finding-badges">
+                        <span class="severity-badge high">HIGH</span>
+                        <span class="cvss-badge">CVSS: 7.5</span>
+                        <span class="cvss-badge">Confidence: high</span>
+                    </div>
+                </div>
+                <div class="finding-body">
+                    <div class="finding-meta">
+                        <div class="meta-item">
+                            <span class="meta-label">Endpoint</span>
+                            <code>/rest/products/search [query:q]</code>
+                        </div>
+                        <div class="meta-item">
+                            <span class="meta-label">Method</span>
+                            <code>GET</code>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Description</h4>
+                        <p>Injected SQL truth conditions produce repeatable response differences.</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Payload</h4>
+                        <pre class="payload-block"><code>TRUE: &#x27;)) OR 1=1-- | FALSE: &#x27;)) AND 1=2--</code></pre>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence</h4>
+                        <pre class="evidence-block"><code>Stable TRUE/FALSE response difference via parenthesized expression; similarity=0.00, statuses=200/200, lengths=21571/30.</code></pre>
+                    </div>
+                    <div class="finding-section remediation">
+                        <h4>Remediation</h4>
+                        <p>Use parameterized queries for every database operation, validate input types, return generic database errors, and apply least-privilege database permissions.</p>
+                    </div>
+                </div>
+            </div>
+            
+
+        <div class="report-footer">
+            <p>Generated by SQLi Detection Agent v1.0 -
+            2026-06-19 18:22:04</p>
+            <p style="margin-top: 0.5rem;">
+                This report is for authorized security testing only.
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // Toggle finding details on click
+        document.querySelectorAll('.finding-header').forEach(header => {
+            header.addEventListener('click', () => {
+                const body = header.nextElementSibling;
+                body.style.display = body.style.display === 'none' ? 'block' : 'none';
+            });
+        });
+    </script>
+</body>
+</html>

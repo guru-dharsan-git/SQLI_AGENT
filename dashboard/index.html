@@ -1,0 +1,974 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SQLi Detection Agent — Dashboard</title>
+    <meta name="description" content="SQL Injection Detection Agent results dashboard with vulnerability analysis">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #06080f;
+            --bg-secondary: #0c1020;
+            --bg-card: #111630;
+            --bg-card-alt: #161b3a;
+            --bg-hover: #1c2245;
+            --border: #1e2550;
+            --border-light: #2a3368;
+            --text-primary: #e8ecf4;
+            --text-secondary: #8b95b0;
+            --text-muted: #5a6480;
+            --accent: #6366f1;
+            --accent-light: #818cf8;
+            --accent-glow: rgba(99, 102, 241, 0.15);
+            --accent-glow-strong: rgba(99, 102, 241, 0.4);
+            --critical: #ef4444;
+            --critical-bg: rgba(239, 68, 68, 0.08);
+            --critical-border: rgba(239, 68, 68, 0.25);
+            --high: #f59e0b;
+            --high-bg: rgba(245, 158, 11, 0.08);
+            --high-border: rgba(245, 158, 11, 0.25);
+            --medium: #f97316;
+            --medium-bg: rgba(249, 115, 22, 0.08);
+            --medium-border: rgba(249, 115, 22, 0.25);
+            --low: #06b6d4;
+            --low-bg: rgba(6, 182, 212, 0.08);
+            --low-border: rgba(6, 182, 212, 0.25);
+            --success: #10b981;
+            --glass: rgba(17, 22, 48, 0.7);
+            --glass-border: rgba(42, 51, 104, 0.5);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* Background Effects */
+        body::before {
+            content: '';
+            position: fixed;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: radial-gradient(circle at 30% 20%, rgba(99, 102, 241, 0.04) 0%, transparent 50%),
+                        radial-gradient(circle at 80% 60%, rgba(139, 92, 246, 0.03) 0%, transparent 40%),
+                        radial-gradient(circle at 50% 80%, rgba(236, 72, 153, 0.02) 0%, transparent 40%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .app { position: relative; z-index: 1; }
+
+        /* Navigation */
+        .navbar {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: rgba(6, 8, 15, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-bottom: 1px solid var(--border);
+            padding: 0 2rem;
+        }
+
+        .navbar-inner {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            height: 64px;
+        }
+
+        .navbar-brand {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            text-decoration: none;
+        }
+
+        .brand-icon {
+            width: 36px;
+            height: 36px;
+            background: var(--accent);
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        .brand-text {
+            font-size: 1.1rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            letter-spacing: -0.02em;
+        }
+
+        .brand-version {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            background: var(--bg-card);
+            padding: 0.15rem 0.5rem;
+            border-radius: 4px;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .navbar-actions {
+            display: flex;
+            gap: 0.75rem;
+            align-items: center;
+        }
+
+        .nav-btn {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            padding: 0.5rem 1rem;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-family: inherit;
+        }
+
+        .nav-btn:hover {
+            background: var(--bg-hover);
+            border-color: var(--accent);
+            color: var(--text-primary);
+        }
+
+        .nav-btn.primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: white;
+        }
+
+        .nav-btn.primary:hover {
+            background: var(--accent-light);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        /* Main Content */
+        .main { max-width: 1400px; margin: 0 auto; padding: 2rem; }
+
+        /* Hero Section */
+        .hero {
+            text-align: center;
+            padding: 3rem 0;
+            margin-bottom: 2rem;
+        }
+
+        .hero h1 {
+            font-size: 2.75rem;
+            font-weight: 900;
+            letter-spacing: -0.03em;
+            line-height: 1.1;
+            margin-bottom: 0.75rem;
+            background: linear-gradient(135deg, #e8ecf4 0%, #818cf8 50%, #6366f1 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .hero p {
+            color: var(--text-secondary);
+            font-size: 1.1rem;
+            max-width: 600px;
+            margin: 0 auto;
+        }
+
+        /* Stats Bar */
+        .stats-bar {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        .stat-tile {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 1.5rem;
+            text-align: center;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stat-tile::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 14px;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+        }
+
+        .stat-tile:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        .stat-tile:hover::after { opacity: 1; }
+
+        .stat-tile.critical::after { background: var(--critical-bg); }
+        .stat-tile.high::after { background: var(--high-bg); }
+        .stat-tile.medium::after { background: var(--medium-bg); }
+        .stat-tile.low::after { background: var(--low-bg); }
+
+        .stat-value {
+            font-size: 3rem;
+            font-weight: 900;
+            line-height: 1;
+            margin-bottom: 0.5rem;
+            position: relative;
+            z-index: 1;
+        }
+
+        .stat-tile.total .stat-value {
+            background: linear-gradient(135deg, #ef4444, #f97316);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .stat-tile.critical .stat-value { color: var(--critical); }
+        .stat-tile.high .stat-value { color: var(--high); }
+        .stat-tile.medium .stat-value { color: var(--medium); }
+        .stat-tile.low .stat-value { color: var(--low); }
+
+        .stat-label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-muted);
+            font-weight: 700;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* Risk Gauge */
+        .risk-gauge {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 2rem;
+            margin-bottom: 2rem;
+            display: flex;
+            align-items: center;
+            gap: 2rem;
+        }
+
+        .gauge-visual {
+            flex: 0 0 160px;
+            text-align: center;
+        }
+
+        .gauge-circle {
+            width: 140px;
+            height: 140px;
+            border-radius: 50%;
+            border: 6px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto;
+            position: relative;
+        }
+
+        .gauge-circle::before {
+            content: '';
+            position: absolute;
+            inset: -6px;
+            border-radius: 50%;
+            border: 6px solid transparent;
+            border-top-color: var(--critical);
+            border-right-color: var(--critical);
+            animation: gaugeRotate 1.5s ease-out forwards;
+        }
+
+        @keyframes gaugeRotate {
+            from { transform: rotate(-90deg); }
+            to { transform: rotate(180deg); }
+        }
+
+        .gauge-score {
+            font-size: 2.5rem;
+            font-weight: 900;
+            position: relative;
+            z-index: 1;
+        }
+
+        .gauge-info { flex: 1; }
+
+        .gauge-info h3 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            margin-bottom: 0.5rem;
+        }
+
+        .gauge-info p {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+            margin-bottom: 1rem;
+        }
+
+        .gauge-bar {
+            height: 10px;
+            background: var(--bg-secondary);
+            border-radius: 5px;
+            overflow: hidden;
+        }
+
+        .gauge-bar-fill {
+            height: 100%;
+            border-radius: 5px;
+            background: linear-gradient(90deg, #10b981, #f59e0b, #ef4444);
+            transition: width 1.5s ease;
+        }
+
+        /* Charts Section */
+        .charts-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .chart-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 1.5rem;
+        }
+
+        .chart-card h3 {
+            font-size: 0.95rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+            color: var(--text-primary);
+        }
+
+        .chart-bar-list { list-style: none; }
+
+        .chart-bar-item {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .chart-bar-label {
+            flex: 0 0 160px;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            text-transform: capitalize;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .chart-bar-track {
+            flex: 1;
+            height: 24px;
+            background: var(--bg-secondary);
+            border-radius: 6px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .chart-bar-fill {
+            height: 100%;
+            border-radius: 6px;
+            transition: width 1s ease;
+            display: flex;
+            align-items: center;
+            padding-left: 0.5rem;
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: white;
+        }
+
+        /* Findings List */
+        .findings-section { margin-bottom: 2rem; }
+
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.25rem;
+        }
+
+        .section-header h2 {
+            font-size: 1.35rem;
+            font-weight: 800;
+            letter-spacing: -0.02em;
+        }
+
+        .filter-pills {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .filter-pill {
+            padding: 0.4rem 0.85rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: var(--bg-card);
+            color: var(--text-secondary);
+            transition: all 0.2s ease;
+            font-family: inherit;
+        }
+
+        .filter-pill:hover, .filter-pill.active {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: white;
+        }
+
+        .vuln-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            margin-bottom: 0.75rem;
+            overflow: hidden;
+            transition: all 0.25s ease;
+        }
+
+        .vuln-card:hover {
+            border-color: var(--border-light);
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
+        }
+
+        .vuln-card.critical { border-left: 4px solid var(--critical); }
+        .vuln-card.high { border-left: 4px solid var(--high); }
+        .vuln-card.medium { border-left: 4px solid var(--medium); }
+        .vuln-card.low { border-left: 4px solid var(--low); }
+
+        .vuln-header {
+            padding: 1rem 1.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .vuln-left {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+
+        .vuln-idx {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            font-weight: 600;
+        }
+
+        .vuln-name {
+            font-size: 1rem;
+            font-weight: 600;
+        }
+
+        .vuln-right {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .badge {
+            padding: 0.2rem 0.65rem;
+            border-radius: 6px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .badge.critical { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical-border); }
+        .badge.high { background: var(--high-bg); color: var(--high); border: 1px solid var(--high-border); }
+        .badge.medium { background: var(--medium-bg); color: var(--medium); border: 1px solid var(--medium-border); }
+        .badge.low { background: var(--low-bg); color: var(--low); border: 1px solid var(--low-border); }
+
+        .badge-cvss {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+
+        .chevron {
+            color: var(--text-muted);
+            transition: transform 0.3s ease;
+            font-size: 0.8rem;
+        }
+
+        .vuln-card.open .chevron { transform: rotate(180deg); }
+
+        .vuln-detail {
+            display: none;
+            padding: 0 1.5rem 1.5rem;
+            border-top: 1px solid var(--border);
+        }
+
+        .vuln-card.open .vuln-detail { display: block; }
+
+        .detail-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            padding: 1rem 0;
+        }
+
+        .detail-item label {
+            display: block;
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+            font-weight: 700;
+            margin-bottom: 0.25rem;
+        }
+
+        .detail-item code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            color: var(--accent-light);
+        }
+
+        .detail-section {
+            margin-top: 1rem;
+        }
+
+        .detail-section h4 {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+            font-weight: 700;
+            margin-bottom: 0.5rem;
+        }
+
+        .detail-section p {
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+            line-height: 1.6;
+        }
+
+        .code-block {
+            background: var(--bg-primary);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.85rem 1rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            color: var(--text-primary);
+            overflow-x: auto;
+            white-space: pre-wrap;
+            word-break: break-all;
+            line-height: 1.5;
+        }
+
+        .code-block.payload { border-left: 3px solid var(--critical); }
+        .code-block.evidence { border-left: 3px solid var(--accent); }
+
+        .remediation-box {
+            background: rgba(16, 185, 129, 0.05);
+            border: 1px solid rgba(16, 185, 129, 0.2);
+            border-radius: 8px;
+            padding: 1rem;
+        }
+
+        .remediation-box h4 { color: var(--success) !important; }
+        .remediation-box p { color: var(--text-secondary); }
+
+        /* Loading State */
+        .loading {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 60vh;
+            gap: 1.5rem;
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 3px solid var(--border);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .loading p {
+            color: var(--text-secondary);
+            font-size: 1rem;
+        }
+
+        /* No Data */
+        .no-data {
+            text-align: center;
+            padding: 4rem 2rem;
+            color: var(--text-muted);
+        }
+
+        .no-data .icon { font-size: 3rem; margin-bottom: 1rem; }
+
+        .no-data p {
+            font-size: 1rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .no-data code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9rem;
+            color: var(--accent);
+            background: var(--bg-card);
+            padding: 0.5rem 1rem;
+            border-radius: 6px;
+            display: inline-block;
+            margin-top: 0.5rem;
+        }
+
+        /* Footer */
+        footer {
+            text-align: center;
+            padding: 2rem;
+            color: var(--text-muted);
+            font-size: 0.85rem;
+            border-top: 1px solid var(--border);
+            margin-top: 2rem;
+        }
+
+        @media (max-width: 900px) {
+            .stats-bar { grid-template-columns: repeat(3, 1fr); }
+            .charts-grid { grid-template-columns: 1fr; }
+            .risk-gauge { flex-direction: column; }
+            .detail-grid { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 600px) {
+            .stats-bar { grid-template-columns: repeat(2, 1fr); }
+            .hero h1 { font-size: 1.75rem; }
+            .navbar-actions { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <nav class="navbar">
+            <div class="navbar-inner">
+                <div class="navbar-brand">
+                    <div class="brand-icon">🛡</div>
+                    <span class="brand-text">SQLi Agent</span>
+                    <span class="brand-version">v1.0</span>
+                </div>
+                <div class="navbar-actions">
+                    <button class="nav-btn" onclick="loadReport()">↻ Refresh</button>
+                    <button class="nav-btn primary" onclick="exportJSON()">↓ Export JSON</button>
+                </div>
+            </div>
+        </nav>
+
+        <main class="main" id="app-content">
+            <div class="loading" id="loading-state">
+                <div class="spinner"></div>
+                <p>Loading scan results...</p>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        let reportData = null;
+        let activeFilter = 'all';
+
+        async function loadReport() {
+            const container = document.getElementById('app-content');
+
+            try {
+                // Try multiple paths
+                let data = null;
+                const paths = ['./sqli_report.json', '../reports/sqli_report.json', './reports/sqli_report.json'];
+
+                for (const path of paths) {
+                    try {
+                        const resp = await fetch(path);
+                        if (resp.ok) {
+                            data = await resp.json();
+                            break;
+                        }
+                    } catch (e) { continue; }
+                }
+
+                if (!data) {
+                    showNoData(container);
+                    return;
+                }
+
+                reportData = data;
+                renderDashboard(data);
+
+            } catch (err) {
+                showNoData(container);
+            }
+        }
+
+        function showNoData(container) {
+            container.innerHTML = `
+                <div class="no-data">
+                    <div class="icon">📊</div>
+                    <p>No scan results found yet.</p>
+                    <p style="color: var(--text-muted)">Run the agent first:</p>
+                    <code>python run_tests.py</code>
+                </div>
+            `;
+        }
+
+        function renderDashboard(data) {
+            const findings = data.findings || [];
+            const meta = data.metadata || {};
+            const summary = data.summary || {};
+
+            const critical = summary.critical || 0;
+            const high = summary.high || 0;
+            const medium = summary.medium || 0;
+            const low = summary.low || 0;
+            const total = findings.length;
+            const riskScore = summary.risk_score || 0;
+
+            const riskClass = riskScore >= 75 ? 'critical' : riskScore >= 50 ? 'high' : riskScore >= 25 ? 'medium' : 'low';
+            const riskColor = riskScore >= 75 ? 'var(--critical)' : riskScore >= 50 ? 'var(--high)' : riskScore >= 25 ? 'var(--medium)' : 'var(--success)';
+
+            // Build type distribution
+            const typeMap = {};
+            findings.forEach(f => {
+                typeMap[f.vuln_type] = (typeMap[f.vuln_type] || 0) + 1;
+            });
+            const sortedTypes = Object.entries(typeMap).sort((a, b) => b[1] - a[1]);
+
+            // Build severity distribution
+            const sevMap = { CRITICAL: critical, HIGH: high, MEDIUM: medium, LOW: low };
+            const sevColors = { CRITICAL: 'var(--critical)', HIGH: 'var(--high)', MEDIUM: 'var(--medium)', LOW: 'var(--low)' };
+
+            const container = document.getElementById('app-content');
+            container.innerHTML = `
+                <div class="hero">
+                    <h1>Vulnerability Assessment</h1>
+                    <p>Comprehensive SQL injection scan results for ${escapeHtml(meta.target || 'target')}</p>
+                </div>
+
+                <div class="stats-bar">
+                    <div class="stat-tile total">
+                        <div class="stat-value">${total}</div>
+                        <div class="stat-label">Total</div>
+                    </div>
+                    <div class="stat-tile critical">
+                        <div class="stat-value">${critical}</div>
+                        <div class="stat-label">Critical</div>
+                    </div>
+                    <div class="stat-tile high">
+                        <div class="stat-value">${high}</div>
+                        <div class="stat-label">High</div>
+                    </div>
+                    <div class="stat-tile medium">
+                        <div class="stat-value">${medium}</div>
+                        <div class="stat-label">Medium</div>
+                    </div>
+                    <div class="stat-tile low">
+                        <div class="stat-value">${low}</div>
+                        <div class="stat-label">Low</div>
+                    </div>
+                </div>
+
+                <div class="risk-gauge">
+                    <div class="gauge-visual">
+                        <div class="gauge-circle">
+                            <span class="gauge-score" style="color: ${riskColor}">${riskScore}</span>
+                        </div>
+                    </div>
+                    <div class="gauge-info">
+                        <h3>Risk Score: <span style="color: ${riskColor}">${riskScore}/100</span></h3>
+                        <p>${getRiskDescription(riskScore)}</p>
+                        <div class="gauge-bar">
+                            <div class="gauge-bar-fill" style="width: ${riskScore}%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="charts-grid">
+                    <div class="chart-card">
+                        <h3>Vulnerability Distribution</h3>
+                        <ul class="chart-bar-list">
+                            ${sortedTypes.map(([type, count]) => {
+                                const pct = Math.max(15, (count / total) * 100);
+                                const f = findings.find(ff => ff.vuln_type === type);
+                                const color = sevColors[f?.severity] || 'var(--accent)';
+                                return `
+                                    <li class="chart-bar-item">
+                                        <span class="chart-bar-label">${type.replace(/_/g, ' ')}</span>
+                                        <div class="chart-bar-track">
+                                            <div class="chart-bar-fill" style="width: ${pct}%; background: ${color};">
+                                                ${count}
+                                            </div>
+                                        </div>
+                                    </li>
+                                `;
+                            }).join('')}
+                        </ul>
+                    </div>
+                    <div class="chart-card">
+                        <h3>Severity Distribution</h3>
+                        <ul class="chart-bar-list">
+                            ${Object.entries(sevMap).filter(([, c]) => c > 0).map(([sev, count]) => {
+                                const pct = Math.max(15, (count / total) * 100);
+                                return `
+                                    <li class="chart-bar-item">
+                                        <span class="chart-bar-label">${sev}</span>
+                                        <div class="chart-bar-track">
+                                            <div class="chart-bar-fill" style="width: ${pct}%; background: ${sevColors[sev]};">
+                                                ${count}
+                                            </div>
+                                        </div>
+                                    </li>
+                                `;
+                            }).join('')}
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="findings-section">
+                    <div class="section-header">
+                        <h2>Findings (${total})</h2>
+                        <div class="filter-pills">
+                            <button class="filter-pill active" onclick="filterFindings('all', this)">All</button>
+                            <button class="filter-pill" onclick="filterFindings('CRITICAL', this)">Critical</button>
+                            <button class="filter-pill" onclick="filterFindings('HIGH', this)">High</button>
+                            <button class="filter-pill" onclick="filterFindings('MEDIUM', this)">Medium</button>
+                        </div>
+                    </div>
+                    <div id="findings-list">
+                        ${renderFindings(findings)}
+                    </div>
+                </div>
+
+                <footer>
+                    <p>SQLi Detection Agent v1.0 — Generated ${new Date().toLocaleString()}</p>
+                    <p style="margin-top: 0.25rem">⚠️ For authorized security testing only</p>
+                </footer>
+            `;
+
+            // Add click handlers
+            document.querySelectorAll('.vuln-header').forEach(h => {
+                h.addEventListener('click', () => {
+                    h.closest('.vuln-card').classList.toggle('open');
+                });
+            });
+        }
+
+        function renderFindings(findings, filter = 'all') {
+            return findings
+                .filter(f => filter === 'all' || f.severity === filter)
+                .map((f, i) => `
+                    <div class="vuln-card ${f.severity.toLowerCase()}" data-severity="${f.severity}">
+                        <div class="vuln-header">
+                            <div class="vuln-left">
+                                <span class="vuln-idx">#${i + 1}</span>
+                                <span class="vuln-name">${escapeHtml(f.vuln_type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()))}</span>
+                            </div>
+                            <div class="vuln-right">
+                                <span class="badge ${f.severity.toLowerCase()}">${f.severity}</span>
+                                <span class="badge-cvss">CVSS ${f.cvss}</span>
+                                <span class="chevron">▼</span>
+                            </div>
+                        </div>
+                        <div class="vuln-detail">
+                            <div class="detail-grid">
+                                <div class="detail-item">
+                                    <label>Endpoint</label>
+                                    <code>${escapeHtml(f.endpoint)}</code>
+                                </div>
+                                <div class="detail-item">
+                                    <label>Method</label>
+                                    <code>${escapeHtml(f.method)}</code>
+                                </div>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Description</h4>
+                                <p>${escapeHtml(f.description)}</p>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Payload</h4>
+                                <div class="code-block payload">${escapeHtml(f.payload)}</div>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Evidence</h4>
+                                <div class="code-block evidence">${escapeHtml(f.evidence)}</div>
+                            </div>
+                            <div class="detail-section remediation-box">
+                                <h4>Remediation</h4>
+                                <p>${escapeHtml(f.remediation)}</p>
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+        }
+
+        function filterFindings(filter, btn) {
+            document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+            btn.classList.add('active');
+            activeFilter = filter;
+
+            const list = document.getElementById('findings-list');
+            list.innerHTML = renderFindings(reportData.findings, filter);
+
+            list.querySelectorAll('.vuln-header').forEach(h => {
+                h.addEventListener('click', () => h.closest('.vuln-card').classList.toggle('open'));
+            });
+        }
+
+        function getRiskDescription(score) {
+            if (score >= 75) return 'CRITICAL RISK — Immediate remediation required. Multiple severe injection vulnerabilities detected.';
+            if (score >= 50) return 'HIGH RISK — Significant vulnerabilities found. Prioritize remediation.';
+            if (score >= 25) return 'MEDIUM RISK — Some vulnerabilities present. Address before production deployment.';
+            return 'LOW RISK — Minor issues found. Review recommendations.';
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = String(text || '');
+            return div.innerHTML;
+        }
+
+        function exportJSON() {
+            if (!reportData) return;
+            const blob = new Blob([JSON.stringify(reportData, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'sqli_report.json';
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        // Load on page load
+        loadReport();
+    </script>
+</body>
+</html>
