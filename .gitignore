@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+docs/~$*.docx
+reports/
+dashboard/sqli_report.json
+vulnerable_app/vulnerable.db

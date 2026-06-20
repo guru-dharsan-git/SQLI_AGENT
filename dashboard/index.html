@@ -914,6 +914,26 @@
                                 <p>${escapeHtml(f.description)}</p>
                             </div>
                             <div class="detail-section">
+                                <h4>Gemini Decision Output</h4>
+                                <p>${escapeHtml(`verdict: ${f.status || ''} | confidence: ${f.confidence || ''} | provider: ${f.classification_provider || ''} | model: ${f.classification_model || ''}`)}</p>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Gemini Reasoning</h4>
+                                <p>${escapeHtml(f.llm_reasoning)}</p>
+                            </div>
+                            <div class="detail-section">
+                                <h4>LLM Classification</h4>
+                                <p>${escapeHtml(`${f.classification_provider || ''} ${f.classification_model || ''} | confidence: ${f.confidence || ''}`)}</p>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Evidence Cited by LLM</h4>
+                                <p>${escapeHtml((f.evidence_cited || []).join(', '))}</p>
+                            </div>
+                            <div class="detail-section">
+                                <h4>Workflow Action Selected</h4>
+                                <p>${escapeHtml(f.llm_action || '')}</p>
+                            </div>
+                            <div class="detail-section">
                                 <h4>Payload</h4>
                                 <div class="code-block payload">${escapeHtml(f.payload)}</div>
                             </div>

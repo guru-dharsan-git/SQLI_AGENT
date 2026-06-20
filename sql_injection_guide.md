@@ -11,7 +11,8 @@ python run_agent.py --target http://localhost:3000/#/
 ```
 
 URL fragments are removed automatically. JSON and HTML reports are written to
-`reports/`.
+`reports/`. Gemini configuration is loaded automatically from the ignored
+project-root `.env` file; `.env.example` contains safe placeholder values.
 
 ## Discovery
 
@@ -44,6 +45,16 @@ Findings require response evidence rather than merely observing an HTTP error.
 Diagnostic reflection fields such as stack traces and echoed SQL are excluded
 from marker-based UNION confirmation.
 
+## LLM Classification
+
+Deterministic probes collect and summarize evidence, but they never assign a vulnerable verdict. `GeminiClassifier.classify()` in `sqli_agent/classifier.py` sends the structured evidence to Google Gemini using `gemini-2.5-flash-lite` and `GEMINI_API_KEY`, then requires a schema-constrained vulnerable, not_vulnerable, or inconclusive result with confidence and reasoning. An inconclusive result explicitly escalates that input to the next probe tier and asks Gemini again, while a medium/high vulnerable result stops escalation and becomes the reported finding. A lightweight gate skips Gemini only when the extracted evidence is trivially empty, which controls API cost without producing a verdict. There is no rule-based vulnerable fallback; a missing key, API failure, or malformed model response fails the scan rather than replacing Gemini's judgment.
+
+Transient `429` and `5xx` Gemini failures are retried with bounded exponential
+backoff and request pacing. The scanner can switch from Flash-Lite to the
+configured Gemini fallback model. If every LLM attempt remains unavailable, the
+scan is marked incomplete and writes fresh partial reports instead of discarding
+completed findings.
+
 ## Safety
 
 The scanner does not use data-destruction payloads. State-changing endpoints are
@@ -57,8 +68,9 @@ Reports include:
 
 - discovered request templates and input fields
 - tested vectors and skipped probes
-- finding severity, confidence, payload, and evidence
+- finding severity, Gemini confidence/reasoning, payload, and cited evidence
 - target and dynamic discovery metadata
+- Gemini provider, model, and classification-call count
 
 Evidence is truncated, and sensitive token/cookie values are redacted.
 

@@ -71,6 +71,11 @@ class ReportGenerator:
             sev_class = f.severity.lower()
             payload = redact_sensitive(truncate_text(str(f.payload), 800))
             evidence = redact_sensitive(truncate_text(f.evidence, 1400))
+            reasoning = redact_sensitive(truncate_text(f.reasoning, 1400))
+            evidence_cited = ", ".join(f.evidence_cited)
+            action = redact_sensitive(
+                truncate_text(f.classification_action, 300)
+            )
             findings_html += f"""
             <div class="finding-card {sev_class}" id="finding-{i}">
                 <div class="finding-header">
@@ -80,8 +85,10 @@ class ReportGenerator:
                     </div>
                     <div class="finding-badges">
                         <span class="severity-badge {sev_class}">{f.severity}</span>
+                        <span class="cvss-badge">Verdict: {self._escape_html(f.status.upper())}</span>
                         <span class="cvss-badge">CVSS: {f.cvss}</span>
                         <span class="cvss-badge">Confidence: {self._escape_html(f.confidence)}</span>
+                        <span class="cvss-badge">{self._escape_html(f.classification_model)}</span>
                     </div>
                 </div>
                 <div class="finding-body">
@@ -98,6 +105,39 @@ class ReportGenerator:
                     <div class="finding-section">
                         <h4>Description</h4>
                         <p>{self._escape_html(f.description)}</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Gemini Decision Output</h4>
+                        <div class="finding-meta">
+                            <div class="meta-item">
+                                <span class="meta-label">Verdict</span>
+                                <code>{self._escape_html(f.status)}</code>
+                            </div>
+                            <div class="meta-item">
+                                <span class="meta-label">Confidence</span>
+                                <code>{self._escape_html(f.confidence)}</code>
+                            </div>
+                            <div class="meta-item">
+                                <span class="meta-label">Provider</span>
+                                <code>{self._escape_html(f.classification_provider)}</code>
+                            </div>
+                            <div class="meta-item">
+                                <span class="meta-label">Model</span>
+                                <code>{self._escape_html(f.classification_model)}</code>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Gemini Reasoning</h4>
+                        <p>{self._escape_html(reasoning)}</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Evidence Cited by LLM</h4>
+                        <p>{self._escape_html(evidence_cited)}</p>
+                    </div>
+                    <div class="finding-section">
+                        <h4>Workflow Action Selected</h4>
+                        <p>{self._escape_html(action)}</p>
                     </div>
                     <div class="finding-section">
                         <h4>Payload</h4>
@@ -609,7 +649,10 @@ class ReportGenerator:
         <p class="subtitle">Automated Assessment by SQLi Detection Agent v1.0</p>
         <div class="scan-info">
             <span>Target: <code>{self._escape_html(self.metadata.get('target', 'N/A'))}</code></span>
+            <span>Status: <code>{self._escape_html(self.metadata.get('scan_status', 'unknown'))}</code></span>
             <span>Discovery: <code>{self._escape_html(self.metadata.get('discovery_strategy', 'dynamic'))}</code></span>
+            <span>LLM: <code>{self._escape_html(self.metadata.get('llm_model', 'N/A'))}</code></span>
+            <span>LLM decisions: <code>{self.metadata.get('llm_classification_calls', 0)}</code></span>
             <span>Date: <code>{datetime.now().strftime('%Y-%m-%d %H:%M')}</code></span>
             <span>Endpoints: <code>{self.metadata.get('total_endpoints', 0)}</code></span>
             <span>Payloads: <code>{self.metadata.get('total_payloads', 0)}</code></span>

@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from sqli_agent.agent import SQLiDetectionAgent
+from sqli_agent.classifier import ClassificationError
 from sqli_agent.utils import normalize_base_url
 
 
@@ -66,6 +67,19 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("\n[!] Scan interrupted")
         sys.exit(130)
+    except ClassificationError as exc:
+        print("\n[!] Scan incomplete after Gemini retries and model fallback.")
+        print(f"    {exc}")
+        print(f"    Partial reports: {os.path.abspath('reports')}")
+        try:
+            os.makedirs("dashboard", exist_ok=True)
+            shutil.copy(
+                "reports/sqli_report.json",
+                "dashboard/sqli_report.json",
+            )
+        except OSError:
+            pass
+        sys.exit(2)
     except Exception as exc:
         print(f"\n[!] Fatal error: {exc}")
         sys.exit(2)

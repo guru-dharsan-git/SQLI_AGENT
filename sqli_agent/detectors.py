@@ -1,4 +1,4 @@
-"""Generic SQL injection detection over dynamically discovered REST inputs."""
+"""LLM-classified SQL injection detection over dynamically discovered inputs."""
 
 import copy
 import json
@@ -6,6 +6,7 @@ import re
 import uuid
 from datetime import datetime
 
+from .classifier import GeminiClassifier
 from .config import AgentConfig
 from .payloads import PayloadLibrary
 from .utils import (
@@ -17,8 +18,16 @@ from .utils import (
 )
 
 
+def verdict_action(status, confidence):
+    if status == "vulnerable" and confidence in {"medium", "high"}:
+        return "record finding and stop this input"
+    if status == "not_vulnerable":
+        return "stop this input without a finding"
+    return "escalate to the next probe tier"
+
+
 class Finding:
-    """One evidence-backed SQL injection finding."""
+    """One Gemini-confirmed SQL injection finding."""
 
     def __init__(
         self,
@@ -28,35 +37,71 @@ class Finding:
         payload,
         evidence,
         description,
-        confidence="confirmed",
+        verdict,
         remediation=None,
     ):
-        score = AgentConfig.SEVERITY_MAP.get(vuln_type, {"severity": "HIGH", "cvss": 7.5})
+        score = AgentConfig.SEVERITY_MAP.get(
+            vuln_type,
+            {"severity": "HIGH", "cvss": 7.5},
+        )
+        self.status = verdict["status"]
         self.vuln_type = vuln_type
         self.endpoint = endpoint
         self.method = method
         self.severity = score["severity"]
         self.cvss = score["cvss"]
+        self.confidence = verdict["confidence"]
+        self.reasoning = verdict["reasoning"]
+        self.evidence_cited = verdict["evidence_cited"]
+        self.classification_model = verdict.get("model", "mock")
+        self.classification_provider = verdict.get("provider", "mock")
+        self.classification_action = verdict.get(
+            "action",
+            verdict_action(self.status, self.confidence),
+        )
         self.payload = payload
-        self.evidence = evidence
+        self.evidence = json.dumps(evidence, sort_keys=True, ensure_ascii=False)
         self.description = description
-        self.confidence = confidence
         self.remediation = remediation or (
-            "Use parameterized queries for every database operation, validate input types, "
-            "return generic database errors, and apply least-privilege database permissions."
+            "Use parameterized queries for every database operation, validate "
+            "input types, return generic database errors, and apply least-privilege "
+            "database permissions."
         )
         self.timestamp = datetime.now().isoformat()
 
     def to_dict(self):
+        reasoning = redact_sensitive(
+            truncate_text(self.reasoning, 1400)
+        )
+        cited = [
+            redact_sensitive(truncate_text(item, 300))
+            for item in self.evidence_cited
+        ]
+        llm_classification = {
+            "status": self.status,
+            "confidence": self.confidence,
+            "provider": self.classification_provider,
+            "model": self.classification_model,
+            "reasoning": reasoning,
+            "evidence_cited": cited,
+            "action": self.classification_action,
+        }
         return {
+            "status": self.status,
             "vuln_type": self.vuln_type,
             "endpoint": self.endpoint,
             "method": self.method,
             "severity": self.severity,
             "cvss": self.cvss,
             "confidence": self.confidence,
+            "llm_classification": llm_classification,
+            "llm_reasoning": reasoning,
+            "llm_action": self.classification_action,
+            "evidence_cited": cited,
+            "classification_model": self.classification_model,
+            "classification_provider": self.classification_provider,
             "payload": redact_sensitive(truncate_text(self.payload, 800)),
-            "evidence": redact_sensitive(truncate_text(self.evidence, 1400)),
+            "evidence": redact_sensitive(truncate_text(self.evidence, 1800)),
             "description": self.description,
             "remediation": self.remediation,
             "timestamp": self.timestamp,
@@ -66,17 +111,104 @@ class Finding:
 class BaseDetector:
     NAME = "base"
 
-    def __init__(self, client, endpoints=None, options=None):
+    def __init__(
+        self,
+        client,
+        endpoints=None,
+        options=None,
+        classifier=None,
+    ):
         self.client = client
         self.endpoints = endpoints or []
         self.options = options or {}
+        self.classifier = classifier or GeminiClassifier()
         self.findings = []
         self.skipped = []
         self.tested_vectors = []
+        self.classification_results = []
         self._finding_keys = set()
 
     def detect(self):
         raise NotImplementedError
+
+    def evaluate(
+        self,
+        evidence,
+        payload_category,
+        endpoint_label,
+        method,
+        payload,
+        description,
+    ):
+        """
+        Ask Gemini only when deterministic evidence is worth reviewing.
+
+        The rule-based layer decides only "ask or skip." It cannot assign a
+        vulnerable verdict. Gemini's returned status controls stop/escalate/find.
+        """
+        if not self.should_classify(evidence):
+            return "continue"
+
+        verdict = self.classifier.classify(evidence, payload_category)
+        reasoning = redact_sensitive(
+            truncate_text(verdict["reasoning"], 360)
+        )
+        cited = ", ".join(
+            redact_sensitive(truncate_text(item, 120))
+            for item in verdict["evidence_cited"]
+        ) or "none"
+
+        next_action = verdict_action(
+            verdict["status"],
+            verdict["confidence"],
+        )
+        verdict = {
+            **verdict,
+            "action": next_action,
+        }
+        self.classification_results.append({
+            "detector": self.NAME,
+            "endpoint": endpoint_label,
+            "method": method,
+            "payload_category": payload_category,
+            **verdict,
+        })
+
+        log.info(
+            f"  [LLM] {payload_category} -> {verdict['status']} "
+            f"({verdict['confidence']})"
+        )
+        log.info(
+            f"        Model: {verdict.get('provider', 'LLM')} / "
+            f"{verdict.get('model', 'unknown')}"
+        )
+        log.info(f"        Why: {reasoning}")
+        log.info(f"        Cited: {cited}")
+        log.info(f"        Action: {next_action}")
+
+        if (
+            verdict["status"] == "vulnerable"
+            and verdict["confidence"] in {"medium", "high"}
+        ):
+            self.add_finding(
+                verdict["category"],
+                endpoint_label,
+                method,
+                payload,
+                evidence,
+                description,
+                verdict,
+            )
+            return "confirmed"
+        if verdict["status"] == "not_vulnerable":
+            return "stop"
+        return "escalate"
+
+    @staticmethod
+    def should_classify(evidence):
+        """Cost gate only: true means the extracted signal merits LLM review."""
+        signals = evidence.get("signals") or {}
+        return any(bool(value) for value in signals.values())
 
     def add_finding(
         self,
@@ -86,7 +218,7 @@ class BaseDetector:
         payload,
         evidence,
         description,
-        confidence="confirmed",
+        verdict,
         remediation=None,
     ):
         key = (vuln_type, endpoint, method)
@@ -100,7 +232,7 @@ class BaseDetector:
             payload,
             evidence,
             description,
-            confidence,
+            verdict,
             remediation,
         )
         self.findings.append(finding)
@@ -129,17 +261,47 @@ class BaseDetector:
     def response_text(self, response):
         if response.json_data is not None:
             try:
-                return json.dumps(response.json_data, sort_keys=True, ensure_ascii=False)
+                return json.dumps(
+                    response.json_data,
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
             except Exception:
                 pass
         return response.text or ""
 
     def normalized_text(self, response):
         text = self.response_text(response)
-        text = re.sub(r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b", "<uuid>", text, flags=re.IGNORECASE)
-        text = re.sub(r"\d{4}-\d{2}-\d{2}T[0-9:.+-]+Z?", "<timestamp>", text)
-        text = re.sub(r'"(?:token|access_token|refresh_token)"\s*:\s*"[^"]+"', '"token":"<redacted>"', text, flags=re.IGNORECASE)
+        text = re.sub(
+            r"\b[0-9a-f]{8}-[0-9a-f-]{27,}\b",
+            "<uuid>",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"\d{4}-\d{2}-\d{2}T[0-9:.+-]+Z?",
+            "<timestamp>",
+            text,
+        )
+        text = re.sub(
+            r'"(?:token|access_token|refresh_token)"\s*:\s*"[^"]+"',
+            '"token":"<redacted>"',
+            text,
+            flags=re.IGNORECASE,
+        )
         return text
+
+    def response_summary(self, response):
+        return {
+            "status_code": response.status_code,
+            "elapsed_seconds": round(response.elapsed, 4),
+            "content_length": response.content_length,
+            "transport_error": response.error,
+            "database_error_signature": self.error_pattern(response),
+            "body_snippet": redact_sensitive(
+                truncate_text(self.response_text(response), 450)
+            ),
+        }
 
     def error_pattern(self, response):
         text = self.response_text(response)
@@ -223,44 +385,91 @@ class BaseDetector:
     def vector_label(self, endpoint, location, name):
         return f"{endpoint.path_template} [{location}:{name}]"
 
-    def is_boolean_difference(self, true_response, false_response, repeat_response):
-        if not true_response.status_code or not false_response.status_code:
-            return False, 1.0
-        if true_response.status_code >= 500 or false_response.status_code >= 500:
-            return False, 1.0
-
+    def boolean_metrics(self, true_response, false_response, repeat_response):
         true_text = self.normalized_text(true_response)
         false_text = self.normalized_text(false_response)
         repeat_text = self.normalized_text(repeat_response)
         repeat_similarity = response_similarity(true_text, repeat_text)
         pair_similarity = response_similarity(true_text, false_text)
-        stable = repeat_similarity >= AgentConfig.RESPONSE_STABILITY_THRESHOLD
-        materially_different = (
-            pair_similarity <= AgentConfig.BOOLEAN_SIMILARITY_THRESHOLD
-            or true_response.status_code != false_response.status_code
-            or abs(true_response.content_length - false_response.content_length)
-            / max(true_response.content_length, false_response.content_length, 1)
-            >= AgentConfig.BOOLEAN_LENGTH_THRESHOLD
+        length_ratio = (
+            abs(true_response.content_length - false_response.content_length)
+            / max(
+                true_response.content_length,
+                false_response.content_length,
+                1,
+            )
         )
-        return stable and materially_different, pair_similarity
+        stable = (
+            repeat_similarity >= AgentConfig.RESPONSE_STABILITY_THRESHOLD
+        )
+        materially_different = (
+            true_response.status_code
+            and false_response.status_code
+            and true_response.status_code < 500
+            and false_response.status_code < 500
+            and (
+                pair_similarity
+                <= AgentConfig.BOOLEAN_SIMILARITY_THRESHOLD
+                or true_response.status_code != false_response.status_code
+                or length_ratio >= AgentConfig.BOOLEAN_LENGTH_THRESHOLD
+            )
+        )
+        borderline = (
+            stable
+            and true_response.status_code < 500
+            and false_response.status_code < 500
+            and (
+                pair_similarity < 0.94
+                or true_response.status_code != false_response.status_code
+                or length_ratio >= 0.12
+            )
+        )
+        return {
+            "stable": stable,
+            "materially_different": bool(materially_different),
+            "borderline_difference": bool(borderline),
+            "true_false_similarity": round(pair_similarity, 4),
+            "true_repeat_similarity": round(repeat_similarity, 4),
+            "length_difference_ratio": round(length_ratio, 4),
+        }
 
-    def candidate_signal(self, endpoint, location, name, original):
-        baseline = self.baseline_response(endpoint)
-        baseline_error = self.error_pattern(baseline)
-        quote = self.mutate(endpoint, location, name, f"{original}'")
-        if self.error_pattern(quote) and self.error_pattern(quote) != baseline_error:
-            return True
-        true_payload = f"{original}' OR '1'='1'--"
-        false_payload = f"{original}' AND '1'='2'--"
-        true_response = self.mutate(endpoint, location, name, true_payload)
-        false_response = self.mutate(endpoint, location, name, false_payload)
-        repeat_response = self.mutate(endpoint, location, name, true_payload)
-        detected, _ = self.is_boolean_difference(true_response, false_response, repeat_response)
-        return detected
+    def boolean_evidence(
+        self,
+        endpoint,
+        location,
+        name,
+        context,
+        true_response,
+        false_response,
+        repeat_response,
+    ):
+        metrics = self.boolean_metrics(
+            true_response,
+            false_response,
+            repeat_response,
+        )
+        return {
+            "endpoint": endpoint.path_template,
+            "method": endpoint.method,
+            "input": f"{location}:{name}",
+            "probe_context": context,
+            "metrics": metrics,
+            "true_response": self.response_summary(true_response),
+            "false_response": self.response_summary(false_response),
+            "repeat_true_response": self.response_summary(repeat_response),
+            "signals": {
+                "stable_material_difference": (
+                    metrics["stable"] and metrics["materially_different"]
+                ),
+                "stable_borderline_difference": (
+                    metrics["stable"] and metrics["borderline_difference"]
+                ),
+            },
+        }
 
 
 class DynamicSQLiDetector(BaseDetector):
-    """Staged SQLi analysis for every discovered scalar request input."""
+    """Staged LLM-driven SQLi analysis for every scalar request input."""
 
     NAME = "Dynamic Input Analysis"
 
@@ -272,8 +481,8 @@ class DynamicSQLiDetector(BaseDetector):
                 vector_count += 1
                 try:
                     self._test_vector(endpoint, location, name, original)
-                except Exception as exc:
-                    self.skip(f"vector test failed: {exc}", endpoint)
+                except Exception:
+                    raise
         if vector_count == 0:
             self.skip("no scalar request inputs were discovered")
         return self.findings
@@ -283,158 +492,354 @@ class DynamicSQLiDetector(BaseDetector):
         label = self.vector_label(endpoint, location, name)
         baseline = self.baseline_response(endpoint)
         baseline_error = self.error_pattern(baseline)
-        candidate = False
         advanced_safe = self._advanced_safe(endpoint)
+        escalation_requested = False
 
         for payload in PayloadLibrary.ERROR_PROBES:
             self.record_test(endpoint, location, name, "error")
             response = self.mutate(endpoint, location, name, payload)
             pattern = self.error_pattern(response)
-            if pattern and pattern != baseline_error:
-                candidate = True
-                self.add_finding(
-                    "error_based",
-                    label,
-                    endpoint.method,
-                    payload,
-                    f"Payload introduced database error pattern '{pattern}' with HTTP {response.status_code}. "
-                    f"Response excerpt: {truncate_text(self.response_text(response), 450)}",
-                    "The input reaches a database query and exposes database error details.",
-                )
+            evidence = {
+                "endpoint": endpoint.path_template,
+                "method": endpoint.method,
+                "input": f"{location}:{name}",
+                "baseline": self.response_summary(baseline),
+                "probe": self.response_summary(response),
+                "new_database_error_signature": (
+                    pattern if pattern and pattern != baseline_error else None
+                ),
+                "signals": {
+                    "new_database_error": bool(
+                        pattern and pattern != baseline_error
+                    ),
+                },
+            }
+            action = self.evaluate(
+                evidence,
+                "error_based",
+                label,
+                endpoint.method,
+                payload,
+                "Gemini classified the extracted error-probe evidence as SQL injection.",
+            )
+            if action in {"confirmed", "stop"}:
+                return
+            if action == "escalate":
+                escalation_requested = True
                 break
 
-        boolean_detected = False
         if advanced_safe:
-            for true_template, false_template, context in PayloadLibrary.BOOLEAN_PAIRS:
+            for true_template, false_template, context in (
+                PayloadLibrary.BOOLEAN_PAIRS
+            ):
                 true_payload = true_template.format(value=original)
                 false_payload = false_template.format(value=original)
                 self.record_test(endpoint, location, name, "boolean")
-                true_response = self.mutate(endpoint, location, name, true_payload)
-                false_response = self.mutate(endpoint, location, name, false_payload)
-                repeat_response = self.mutate(endpoint, location, name, true_payload)
-                detected, similarity = self.is_boolean_difference(
+                true_response = self.mutate(
+                    endpoint,
+                    location,
+                    name,
+                    true_payload,
+                )
+                false_response = self.mutate(
+                    endpoint,
+                    location,
+                    name,
+                    false_payload,
+                )
+                repeat_response = self.mutate(
+                    endpoint,
+                    location,
+                    name,
+                    true_payload,
+                )
+                evidence = self.boolean_evidence(
+                    endpoint,
+                    location,
+                    name,
+                    context,
                     true_response,
                     false_response,
                     repeat_response,
                 )
-                if detected:
-                    candidate = True
-                    boolean_detected = True
-                    self.add_finding(
-                        "boolean_blind",
-                        label,
-                        endpoint.method,
-                        f"TRUE: {true_payload} | FALSE: {false_payload}",
-                        f"Stable TRUE/FALSE response difference via {context}; similarity={similarity:.2f}, "
-                        f"statuses={true_response.status_code}/{false_response.status_code}, "
-                        f"lengths={true_response.content_length}/{false_response.content_length}.",
-                        "Injected SQL truth conditions produce repeatable response differences.",
-                        confidence="high",
-                    )
+                action = self.evaluate(
+                    evidence,
+                    "boolean_blind",
+                    label,
+                    endpoint.method,
+                    f"TRUE: {true_payload} | FALSE: {false_payload}",
+                    "Gemini classified stable true/false response evidence as blind SQL injection.",
+                )
+                if action in {"confirmed", "stop"}:
+                    return
+                if action == "escalate":
+                    escalation_requested = True
                     break
 
-        if candidate and advanced_safe:
+        if escalation_requested and advanced_safe:
             for payload, marker, column_count in PayloadLibrary.union_probes(
                 AgentConfig.MAX_UNION_COLUMNS
             ):
                 self.record_test(endpoint, location, name, "union")
                 response = self.mutate(endpoint, location, name, payload)
-                if self.marker_exposed(response, marker):
-                    self.add_finding(
-                        "union_based",
-                        label,
-                        endpoint.method,
-                        payload,
-                        f"UNION probe returned the unique marker using {column_count} columns.",
-                        "The input permits attacker-controlled UNION SELECT rows in the response.",
-                    )
-                    break
+                marker_match = self.marker_exposed(response, marker)
+                evidence = {
+                    "endpoint": endpoint.path_template,
+                    "method": endpoint.method,
+                    "input": f"{location}:{name}",
+                    "column_count": column_count,
+                    "unique_marker": marker,
+                    "probe": self.response_summary(response),
+                    "signals": {
+                        "marker_in_returned_application_data": marker_match,
+                    },
+                }
+                action = self.evaluate(
+                    evidence,
+                    "union_based",
+                    label,
+                    endpoint.method,
+                    payload,
+                    "Gemini classified returned marker evidence as UNION-based SQL injection.",
+                )
+                if action in {"confirmed", "stop"}:
+                    return
 
         if advanced_safe:
-            self._test_time(endpoint, location, name, original, label, candidate or boolean_detected)
-            self._test_clause_context(endpoint, location, name, label)
-        if endpoint.method == "POST" and not self._login_like(endpoint):
-            self._test_stacked_time(endpoint, location, name, label, candidate)
+            action = self._test_time(
+                endpoint,
+                location,
+                name,
+                original,
+                label,
+                escalation_requested,
+            )
+            if action in {"confirmed", "stop"}:
+                return
+            action = self._test_clause_context(
+                endpoint,
+                location,
+                name,
+                label,
+            )
+            if action in {"confirmed", "stop"}:
+                return
 
-    def _test_time(self, endpoint, location, name, original, label, candidate):
-        if candidate and not self._time_likely_name(name, endpoint.path_template):
-            return
-        if not candidate and not self._sql_likely_name(name, endpoint.path_template):
-            return
+        if endpoint.method == "POST" and not self._login_like(endpoint):
+            self._test_stacked_time(
+                endpoint,
+                location,
+                name,
+                label,
+                escalation_requested,
+            )
+
+    def _test_time(
+        self,
+        endpoint,
+        location,
+        name,
+        original,
+        label,
+        escalation_requested,
+    ):
+        if (
+            escalation_requested
+            and not self._time_likely_name(name, endpoint.path_template)
+        ):
+            return "continue"
+        if (
+            not escalation_requested
+            and not self._sql_likely_name(name, endpoint.path_template)
+        ):
+            return "continue"
         baseline = self.baseline_response(endpoint)
-        baseline_time = endpoint.baseline["avg_time"] if endpoint.baseline else baseline.elapsed
-        for true_template, false_template, database in PayloadLibrary.TIME_PAIRS:
+        baseline_time = (
+            endpoint.baseline["avg_time"]
+            if endpoint.baseline
+            else baseline.elapsed
+        )
+        for true_template, false_template, database in (
+            PayloadLibrary.TIME_PAIRS
+        ):
             true_payload = true_template.format(value=original)
             false_payload = false_template.format(value=original)
             self.record_test(endpoint, location, name, "time")
-            false_response = self.mutate(endpoint, location, name, false_payload)
-            true_response = self.mutate(endpoint, location, name, true_payload)
-            delta = true_response.elapsed - max(false_response.elapsed, baseline_time)
-            if delta >= AgentConfig.TIME_BLIND_THRESHOLD:
-                vuln_type = "stacked_queries" if ";" in true_payload else "time_blind"
-                self.add_finding(
-                    vuln_type,
-                    label,
-                    endpoint.method,
-                    true_payload,
-                    f"{database} delay probe took {true_response.elapsed:.2f}s versus "
-                    f"{false_response.elapsed:.2f}s control and {baseline_time:.2f}s baseline.",
-                    "The server executed an injected database delay expression.",
-                    confidence="high",
-                )
-                break
+            false_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                false_payload,
+            )
+            true_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                true_payload,
+            )
+            delta = true_response.elapsed - max(
+                false_response.elapsed,
+                baseline_time,
+            )
+            category = (
+                "stacked_queries" if ";" in true_payload else "time_blind"
+            )
+            evidence = {
+                "endpoint": endpoint.path_template,
+                "method": endpoint.method,
+                "input": f"{location}:{name}",
+                "database_payload_family": database,
+                "baseline_elapsed_seconds": round(baseline_time, 4),
+                "delay_response": self.response_summary(true_response),
+                "control_response": self.response_summary(false_response),
+                "delay_delta_seconds": round(delta, 4),
+                "signals": {
+                    "delay_threshold_met": (
+                        delta >= AgentConfig.TIME_BLIND_THRESHOLD
+                    ),
+                    "borderline_delay": (
+                        delta
+                        >= max(
+                            0.75,
+                            AgentConfig.TIME_BLIND_THRESHOLD / 2,
+                        )
+                    ),
+                },
+            }
+            action = self.evaluate(
+                evidence,
+                category,
+                label,
+                endpoint.method,
+                true_payload,
+                "Gemini classified controlled response-delay evidence as SQL injection.",
+            )
+            if action in {"confirmed", "stop"}:
+                return action
+        return "continue"
 
     def _test_clause_context(self, endpoint, location, name, label):
         lowered = name.lower()
-        if not any(token in lowered for token in ("sort", "order", "having", "group")):
-            return
-        for true_payload, false_payload, context in PayloadLibrary.ORDER_BY_PAIRS:
+        if not any(
+            token in lowered
+            for token in ("sort", "order", "having", "group")
+        ):
+            return "continue"
+        for true_payload, false_payload, context in (
+            PayloadLibrary.ORDER_BY_PAIRS
+        ):
             self.record_test(endpoint, location, name, "clause")
-            true_response = self.mutate(endpoint, location, name, true_payload)
-            false_response = self.mutate(endpoint, location, name, false_payload)
-            repeat_response = self.mutate(endpoint, location, name, true_payload)
-            detected, similarity = self.is_boolean_difference(
+            true_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                true_payload,
+            )
+            false_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                false_payload,
+            )
+            repeat_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                true_payload,
+            )
+            evidence = self.boolean_evidence(
+                endpoint,
+                location,
+                name,
+                context,
                 true_response,
                 false_response,
                 repeat_response,
             )
-            if detected:
-                self.add_finding(
-                    "clause_injection",
-                    label,
-                    endpoint.method,
-                    f"TRUE: {true_payload} | FALSE: {false_payload}",
-                    f"{context} changed the response deterministically; similarity={similarity:.2f}.",
-                    "A structural SQL clause is directly controlled by request input.",
-                    confidence="high",
-                )
-                break
+            action = self.evaluate(
+                evidence,
+                "clause_injection",
+                label,
+                endpoint.method,
+                f"TRUE: {true_payload} | FALSE: {false_payload}",
+                "Gemini classified structural SQL-clause response evidence as injection.",
+            )
+            if action in {"confirmed", "stop"}:
+                return action
+        return "continue"
 
-    def _test_stacked_time(self, endpoint, location, name, label, candidate):
-        if not candidate or location not in {"json", "form"}:
-            return
-        for true_payload, false_payload, context in PayloadLibrary.STACKED_TIME_PAIRS:
+    def _test_stacked_time(
+        self,
+        endpoint,
+        location,
+        name,
+        label,
+        escalation_requested,
+    ):
+        if not escalation_requested or location not in {"json", "form"}:
+            return "continue"
+        for true_payload, false_payload, context in (
+            PayloadLibrary.STACKED_TIME_PAIRS
+        ):
             self.record_test(endpoint, location, name, "stacked_time")
-            false_response = self.mutate(endpoint, location, name, false_payload)
-            true_response = self.mutate(endpoint, location, name, true_payload)
-            if true_response.elapsed - false_response.elapsed >= AgentConfig.TIME_BLIND_THRESHOLD:
-                self.add_finding(
-                    "stacked_queries",
-                    label,
-                    endpoint.method,
-                    true_payload,
-                    f"Delay-only stacked statement ({context}) took {true_response.elapsed:.2f}s "
-                    f"versus {false_response.elapsed:.2f}s control.",
-                    "The input permits execution of an additional SQL statement.",
-                    confidence="high",
-                )
-                break
+            false_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                false_payload,
+            )
+            true_response = self.mutate(
+                endpoint,
+                location,
+                name,
+                true_payload,
+            )
+            delta = true_response.elapsed - false_response.elapsed
+            evidence = {
+                "endpoint": endpoint.path_template,
+                "method": endpoint.method,
+                "input": f"{location}:{name}",
+                "close_context": context,
+                "delay_response": self.response_summary(true_response),
+                "control_response": self.response_summary(false_response),
+                "delay_delta_seconds": round(delta, 4),
+                "signals": {
+                    "delay_threshold_met": (
+                        delta >= AgentConfig.TIME_BLIND_THRESHOLD
+                    ),
+                    "borderline_delay": (
+                        delta
+                        >= max(
+                            0.75,
+                            AgentConfig.TIME_BLIND_THRESHOLD / 2,
+                        )
+                    ),
+                },
+            }
+            action = self.evaluate(
+                evidence,
+                "stacked_queries",
+                label,
+                endpoint.method,
+                true_payload,
+                "Gemini classified delay-only additional-statement evidence as stacked SQL injection.",
+            )
+            if action in {"confirmed", "stop"}:
+                return action
+        return "continue"
 
     @staticmethod
     def _login_like(endpoint):
         return any(
             token in endpoint.path_template.lower()
-            for token in ("login", "signin", "sign-in", "session", "token", "auth")
+            for token in (
+                "login",
+                "signin",
+                "sign-in",
+                "session",
+                "token",
+                "auth",
+            )
         )
 
     def _advanced_safe(self, endpoint):
@@ -445,21 +850,43 @@ class DynamicSQLiDetector(BaseDetector):
     @staticmethod
     def _sql_likely_name(name, path):
         text = f"{name} {path}".lower()
-        return any(token in text for token in (
-            "id", "q", "query", "search", "filter", "user", "name",
-            "category", "sort", "order", "having", "item", "like",
-        ))
+        return any(
+            token in text
+            for token in (
+                "id",
+                "q",
+                "query",
+                "search",
+                "filter",
+                "user",
+                "name",
+                "category",
+                "sort",
+                "order",
+                "having",
+                "item",
+                "like",
+            )
+        )
 
     @staticmethod
     def _time_likely_name(name, path):
         text = f"{name} {path}".lower()
-        return any(token in text for token in (
-            "check", "verify", "validate", "exists", "availability", "health",
-        ))
+        return any(
+            token in text
+            for token in (
+                "check",
+                "verify",
+                "validate",
+                "exists",
+                "availability",
+                "health",
+            )
+        )
 
 
 class AuthBypassDetector(BaseDetector):
-    """Detects SQL injection in login-shaped JSON and form requests."""
+    """Collects login evidence and lets Gemini decide authentication bypass."""
 
     NAME = "Authentication Bypass"
 
@@ -473,78 +900,154 @@ class AuthBypassDetector(BaseDetector):
                 ("form", endpoint.form_fields),
             ):
                 identity_fields = [
-                    name for name in fields
-                    if any(token in name.lower() for token in ("email", "user", "login", "account"))
+                    name
+                    for name in fields
+                    if any(
+                        token in name.lower()
+                        for token in (
+                            "email",
+                            "user",
+                            "login",
+                            "account",
+                        )
+                    )
                 ]
-                password_fields = [name for name in fields if "pass" in name.lower()]
-                if not identity_fields or not password_fields:
-                    continue
-                self._test_login(endpoint, location, identity_fields, password_fields)
+                password_fields = [
+                    name for name in fields if "pass" in name.lower()
+                ]
+                if identity_fields and password_fields:
+                    self._test_login(
+                        endpoint,
+                        location,
+                        identity_fields,
+                    )
         return self.findings
 
-    def _test_login(self, endpoint, location, identity_fields, password_fields):
+    def _test_login(self, endpoint, location, identity_fields):
         for identity in identity_fields:
             missing_identity = (
                 f"missing_{uuid.uuid4().hex[:10]}@example.invalid"
                 if "mail" in identity.lower()
                 else f"missing_{uuid.uuid4().hex[:10]}"
             )
-            baseline = self.mutate(endpoint, location, identity, missing_identity)
-            for payload in PayloadLibrary.AUTH_PAYLOADS:
-                self.record_test(endpoint, location, identity, "auth_bypass")
-                response = self.mutate(endpoint, location, identity, payload)
-                if self._authenticated(response, baseline):
-                    self.add_finding(
-                        "auth_bypass",
-                        self.vector_label(endpoint, location, identity),
-                        endpoint.method,
-                        payload,
-                        f"Invalid baseline returned HTTP {baseline.status_code}; injection returned "
-                        f"HTTP {response.status_code} with an authentication success indicator. "
-                        f"Sensitive tokens were redacted.",
-                        "SQL injection bypasses credential validation and creates an authenticated session.",
+            baseline = self.mutate(
+                endpoint,
+                location,
+                identity,
+                missing_identity,
+            )
+            baseline_text = self.response_text(baseline).lower()
+            baseline_failed = (
+                baseline.status_code >= 400
+                or any(
+                    token in baseline_text
+                    for token in (
+                        "invalid",
+                        "unauthorized",
+                        "wrong",
+                        "forbidden",
+                        "error",
                     )
+                )
+            )
+            for payload in PayloadLibrary.AUTH_PAYLOADS:
+                self.record_test(
+                    endpoint,
+                    location,
+                    identity,
+                    "auth_bypass",
+                )
+                response = self.mutate(
+                    endpoint,
+                    location,
+                    identity,
+                    payload,
+                )
+                text = self.response_text(response).lower()
+                success_indicator = (
+                    response.status_code < 400
+                    and any(
+                        token in text
+                        for token in (
+                            '"token"',
+                            "access_token",
+                            "authentication",
+                            "authenticated",
+                            '"success": true',
+                            '"success":true',
+                            '"role"',
+                            "bearer",
+                        )
+                    )
+                )
+                evidence = {
+                    "endpoint": endpoint.path_template,
+                    "method": endpoint.method,
+                    "input": f"{location}:{identity}",
+                    "invalid_login_baseline": self.response_summary(baseline),
+                    "injected_login_response": self.response_summary(response),
+                    "baseline_failed": baseline_failed,
+                    "authentication_success_indicator": success_indicator,
+                    "signals": {
+                        "failed_baseline_then_authentication_success": (
+                            baseline_failed and success_indicator
+                        ),
+                    },
+                }
+                action = self.evaluate(
+                    evidence,
+                    "auth_bypass",
+                    self.vector_label(endpoint, location, identity),
+                    endpoint.method,
+                    payload,
+                    "Gemini classified the failed-baseline and authenticated-response evidence as SQLi login bypass.",
+                )
+                if action in {"confirmed", "stop"}:
                     return
-
-    def _authenticated(self, response, baseline):
-        if response.status_code >= 400:
-            return False
-        text = self.response_text(response).lower()
-        baseline_text = self.response_text(baseline).lower()
-        success = any(token in text for token in (
-            '"token"', "access_token", "authentication", "authenticated",
-            '"success": true', '"success":true', '"role"', "bearer",
-        ))
-        baseline_failed = baseline.status_code >= 400 or any(token in baseline_text for token in (
-            "invalid", "unauthorized", "wrong", "forbidden", "error",
-        ))
-        return success and baseline_failed
 
 
 class SecondOrderDetector(BaseDetector):
-    """Correlates storage endpoints with lookup endpoints to find second-order SQLi."""
+    """Collects storage/lookup evidence for Gemini second-order classification."""
 
     NAME = "Second-Order Workflow"
 
     def detect(self):
         log.info(f"  [*] Testing: {self.NAME}")
         stores = [
-            endpoint for endpoint in self.endpoints
+            endpoint
+            for endpoint in self.endpoints
             if endpoint.method == "POST"
-            and any(token in endpoint.path_template.lower() for token in (
-                "register", "signup", "profile", "account", "user",
-            ))
+            and any(
+                token in endpoint.path_template.lower()
+                for token in (
+                    "register",
+                    "signup",
+                    "profile",
+                    "account",
+                    "user",
+                )
+            )
         ]
         lookups = [
-            endpoint for endpoint in self.endpoints
+            endpoint
+            for endpoint in self.endpoints
             if endpoint.method == "GET" and endpoint.params
         ]
         for store in stores:
             fields = store.body_fields or store.form_fields
             identity = next(
                 (
-                    name for name in fields
-                    if any(token in name.lower() for token in ("username", "user", "email", "name"))
+                    name
+                    for name in fields
+                    if any(
+                        token in name.lower()
+                        for token in (
+                            "username",
+                            "user",
+                            "email",
+                            "name",
+                        )
+                    )
                 ),
                 None,
             )
@@ -554,19 +1057,38 @@ class SecondOrderDetector(BaseDetector):
             for lookup in lookups:
                 lookup_field = next(
                     (
-                        name for name in lookup.params
+                        name
+                        for name in lookup.params
                         if self._same_identity_family(identity, name)
                     ),
                     None,
                 )
                 if lookup_field:
-                    self._test_flow(store, location, identity, lookup, lookup_field)
+                    self._test_flow(
+                        store,
+                        location,
+                        identity,
+                        lookup,
+                        lookup_field,
+                    )
         return self.findings
 
-    def _test_flow(self, store, location, identity, lookup, lookup_field):
+    def _test_flow(
+        self,
+        store,
+        location,
+        identity,
+        lookup,
+        lookup_field,
+    ):
         nonce = uuid.uuid4().hex[:10]
         marker = f"sqli_{nonce}' OR '1'='1'--"
-        self.record_test(store, location, identity, "second_order_store")
+        self.record_test(
+            store,
+            location,
+            identity,
+            "second_order_store",
+        )
         body = copy.deepcopy(store.body_fields)
         form = copy.deepcopy(store.form_fields)
         fields = body if location == "json" else form
@@ -577,13 +1099,32 @@ class SecondOrderDetector(BaseDetector):
             elif "pass" in field.lower():
                 fields[field] = f"Scanner_{nonce}!"
         kwargs = {"json": body} if location == "json" else {"data": form}
-        stored = self.client.request(store.method, store.render_path(), **kwargs)
+        stored = self.client.request(
+            store.method,
+            store.render_path(),
+            **kwargs,
+        )
         if not stored.status_code or stored.status_code >= 500:
             return
 
-        baseline = self.mutate(lookup, "query", lookup_field, f"missing_{uuid.uuid4().hex[:8]}")
-        self.record_test(lookup, "query", lookup_field, "second_order_trigger")
-        triggered = self.mutate(lookup, "query", lookup_field, marker)
+        baseline = self.mutate(
+            lookup,
+            "query",
+            lookup_field,
+            f"missing_{uuid.uuid4().hex[:8]}",
+        )
+        self.record_test(
+            lookup,
+            "query",
+            lookup_field,
+            "second_order_trigger",
+        )
+        triggered = self.mutate(
+            lookup,
+            "query",
+            lookup_field,
+            marker,
+        )
         if triggered.status_code >= 500 or not triggered.status_code:
             return
 
@@ -591,18 +1132,33 @@ class SecondOrderDetector(BaseDetector):
             self.normalized_text(baseline),
             self.normalized_text(triggered),
         )
-        length_growth = triggered.content_length - baseline.content_length
-        if similarity <= AgentConfig.BOOLEAN_SIMILARITY_THRESHOLD and length_growth > 100:
-            self.add_finding(
-                "second_order",
-                f"{store.path_template} -> {lookup.path_template}",
-                f"{store.method} -> {lookup.method}",
-                marker,
-                f"Stored payload was later consumed by a lookup request. Trigger response grew by "
-                f"{length_growth} bytes with similarity={similarity:.2f}.",
-                "A value stored through one endpoint is later embedded unsafely into another SQL query.",
-                confidence="high",
-            )
+        length_growth = (
+            triggered.content_length - baseline.content_length
+        )
+        evidence = {
+            "storage_endpoint": store.path_template,
+            "lookup_endpoint": lookup.path_template,
+            "stored_response": self.response_summary(stored),
+            "missing_identity_baseline": self.response_summary(baseline),
+            "stored_identity_lookup": self.response_summary(triggered),
+            "response_similarity": round(similarity, 4),
+            "length_growth": length_growth,
+            "signals": {
+                "stored_value_changes_later_lookup": (
+                    similarity
+                    <= AgentConfig.BOOLEAN_SIMILARITY_THRESHOLD
+                    and length_growth > 100
+                ),
+            },
+        }
+        self.evaluate(
+            evidence,
+            "second_order",
+            f"{store.path_template} -> {lookup.path_template}",
+            f"{store.method} -> {lookup.method}",
+            marker,
+            "Gemini classified the correlated storage and lookup evidence as second-order SQL injection.",
+        )
 
     @staticmethod
     def _same_identity_family(left, right):
@@ -621,7 +1177,7 @@ class SecondOrderDetector(BaseDetector):
 
 
 class HeaderCookieDetector(BaseDetector):
-    """Tests implicit header and observed cookie input channels."""
+    """Collects implicit input evidence for Gemini classification."""
 
     NAME = "Header and Cookie Inputs"
     COMMON_HEADERS = ("User-Agent", "Referer", "X-Forwarded-For")
@@ -635,18 +1191,42 @@ class HeaderCookieDetector(BaseDetector):
         for endpoint in self.endpoints:
             self._test_headers(endpoint)
             for name, value in cookies.items():
-                self._test_implicit_vector(endpoint, "cookie", name, value)
-            if any(token in endpoint.path_template.lower() for token in ("cookie", "preference", "session")):
-                for name in ("session", "user", "session_user", "preference"):
+                self._test_implicit_vector(
+                    endpoint,
+                    "cookie",
+                    name,
+                    value,
+                )
+            if any(
+                token in endpoint.path_template.lower()
+                for token in ("cookie", "preference", "session")
+            ):
+                for name in (
+                    "session",
+                    "user",
+                    "session_user",
+                    "preference",
+                ):
                     if name not in cookies:
-                        self._test_implicit_vector(endpoint, "cookie", name, "scanner")
+                        self._test_implicit_vector(
+                            endpoint,
+                            "cookie",
+                            name,
+                            "scanner",
+                        )
         return self.findings
 
     def _test_headers(self, endpoint):
         for header in self.COMMON_HEADERS:
             full_analysis = any(
                 token in endpoint.path_template.lower()
-                for token in ("log", "audit", "event", "track", "analytic")
+                for token in (
+                    "log",
+                    "audit",
+                    "event",
+                    "track",
+                    "analytic",
+                )
             )
             self._test_implicit_vector(
                 endpoint,
@@ -656,46 +1236,89 @@ class HeaderCookieDetector(BaseDetector):
                 full_analysis=full_analysis,
             )
 
-    def _test_implicit_vector(self, endpoint, location, name, original, full_analysis=True):
+    def _test_implicit_vector(
+        self,
+        endpoint,
+        location,
+        name,
+        original,
+        full_analysis=True,
+    ):
         baseline = self.baseline_response(endpoint)
         baseline_error = self.error_pattern(baseline)
         self.record_test(endpoint, location, name, "error")
         quote_response = self.mutate(endpoint, location, name, "'")
         pattern = self.error_pattern(quote_response)
         label = self.vector_label(endpoint, location, name)
-        if pattern and pattern != baseline_error:
-            self.add_finding(
-                f"{location}_injection",
-                label,
-                endpoint.method,
-                "'",
-                f"Database error pattern '{pattern}' appeared only after mutating {location} {name}.",
-                f"The application embeds an HTTP {location} value directly into a SQL query.",
-            )
+        category = f"{location}_injection"
+        evidence = {
+            "endpoint": endpoint.path_template,
+            "method": endpoint.method,
+            "input": f"{location}:{name}",
+            "baseline": self.response_summary(baseline),
+            "probe": self.response_summary(quote_response),
+            "new_database_error_signature": (
+                pattern
+                if pattern and pattern != baseline_error
+                else None
+            ),
+            "signals": {
+                "new_database_error": bool(
+                    pattern and pattern != baseline_error
+                ),
+            },
+        }
+        action = self.evaluate(
+            evidence,
+            category,
+            label,
+            endpoint.method,
+            "'",
+            f"Gemini classified SQL evidence originating from an HTTP {location}.",
+        )
+        if action in {"confirmed", "stop"}:
             return
-        if not full_analysis:
+        if not full_analysis and action != "escalate":
             return
 
         true_payload = f"{original}' OR '1'='1'--"
         false_payload = f"{original}' AND '1'='2'--"
-        true_response = self.mutate(endpoint, location, name, true_payload)
-        false_response = self.mutate(endpoint, location, name, false_payload)
-        repeat_response = self.mutate(endpoint, location, name, true_payload)
-        detected, similarity = self.is_boolean_difference(
+        self.record_test(endpoint, location, name, "boolean")
+        true_response = self.mutate(
+            endpoint,
+            location,
+            name,
+            true_payload,
+        )
+        false_response = self.mutate(
+            endpoint,
+            location,
+            name,
+            false_payload,
+        )
+        repeat_response = self.mutate(
+            endpoint,
+            location,
+            name,
+            true_payload,
+        )
+        boolean_evidence = self.boolean_evidence(
+            endpoint,
+            location,
+            name,
+            f"{location} true/false predicate",
             true_response,
             false_response,
             repeat_response,
         )
-        if detected:
-            self.add_finding(
-                f"{location}_injection",
-                label,
-                endpoint.method,
-                f"TRUE: {true_payload} | FALSE: {false_payload}",
-                f"Header/cookie TRUE and FALSE conditions changed the response; similarity={similarity:.2f}.",
-                f"The application embeds an HTTP {location} value directly into a SQL query.",
-                confidence="high",
-            )
+        self.evaluate(
+            boolean_evidence,
+            category,
+            label,
+            endpoint.method,
+            f"TRUE: {true_payload} | FALSE: {false_payload}",
+            f"Gemini classified true/false SQL evidence originating from an HTTP {location}.",
+        )
 
 
 ALL_DETECTORS = (

@@ -1,5 +1,7 @@
 # SQL injection scanner and test runner
 requests>=2.31.0,<3.0
+google-genai>=1.47.0,<2.0
+python-dotenv>=1.0.0,<2.0
 
 # Bundled intentionally vulnerable REST API
 Flask>=3.0.0,<4.0
